@@ -467,6 +467,105 @@ $pluginRow = function (array $p) use ($badge, $taskForm): void {
             </details>
         </div>
     </div>
+
+    <?php if ($this->connections !== []) : ?>
+    <!-- Connexions externes (1.8.0) : identifiants chiffrés, jamais réaffichés -->
+    <div id="sensomcp-connections" class="card mb-4">
+        <div class="card-header"><?php echo Text::_('COM_SENSOMCP_CONN_TITLE'); ?></div>
+        <div class="card-body">
+            <p class="small text-muted"><?php echo Text::_('COM_SENSOMCP_CONN_HINT'); ?></p>
+            <?php if (!$this->connectionsEdit) : ?>
+                <div class="alert alert-secondary small py-2"><?php echo Text::_('COM_SENSOMCP_CONN_READONLY'); ?></div>
+            <?php endif; ?>
+
+            <?php foreach ($this->connections as $c) : ?>
+                <?php
+                $st = $c['status'];
+                [$cls, $lbl] = !$st['configured'] ? ['bg-secondary', 'COM_SENSOMCP_CONN_STATUS_NONE']
+                    : ($st['readable'] ? ['bg-success', 'COM_SENSOMCP_CONN_STATUS_OK'] : ['bg-danger', 'COM_SENSOMCP_CONN_STATUS_UNREADABLE']);
+                $prov = ['provider' => $c['id']];
+                ?>
+                <div class="border rounded p-3 mb-3">
+                    <h3 class="h6 d-flex align-items-center gap-2">
+                        <?php echo $this->escape($c['title']); ?>
+                        <span class="badge <?php echo $cls; ?>"><?php echo Text::_($lbl); ?></span>
+                    </h3>
+
+                    <?php if ($st['configured']) : ?>
+                        <?php if ($c['summary'] !== []) : ?>
+                            <dl class="row small mb-2">
+                                <?php foreach ($c['summary'] as $row) : ?>
+                                    <dt class="col-sm-4 col-lg-3"><?php echo $this->escape($row['label']); ?></dt>
+                                    <dd class="col-sm-8 col-lg-9 mb-1"><?php echo $this->escape($row['value']); ?></dd>
+                                <?php endforeach; ?>
+                            </dl>
+                        <?php endif; ?>
+                        <p class="small text-muted mb-2">
+                            <?php echo Text::sprintf('COM_SENSOMCP_CONN_SAVED_BY', $this->escape($c['by'] ?: '—'),
+                                HTMLHelper::_('date', $st['modified'] ?: $st['created'], Text::_('DATE_FORMAT_LC5'))); ?>
+                        </p>
+
+                        <?php if ($c['choices']['items'] !== []) : ?>
+                            <form method="post" action="<?php echo Route::_('index.php?option=com_sensomcp'); ?>" class="mb-3">
+                                <input type="hidden" name="task" value="settings.connectionChoices">
+                                <input type="hidden" name="provider" value="<?php echo $this->escape($c['id']); ?>">
+                                <?php echo HTMLHelper::_('form.token'); ?>
+                                <div class="fw-semibold small"><?php echo $this->escape($c['choices']['label']); ?></div>
+                                <?php if ($c['choices']['hint'] !== '') : ?>
+                                    <div class="small text-muted mb-1"><?php echo $this->escape($c['choices']['hint']); ?></div>
+                                <?php endif; ?>
+                                <?php foreach ($c['choices']['items'] as $k => $it) : ?>
+                                    <div class="form-check small">
+                                        <input class="form-check-input" type="checkbox" name="choices[]" id="conn-<?php echo $this->escape($c['id'] . '-' . $k); ?>"
+                                               value="<?php echo $this->escape($it['value']); ?>"<?php echo $it['checked'] ? ' checked' : ''; ?><?php echo (!$this->connectionsEdit || !empty($it['disabled'])) ? ' disabled' : ''; ?>>
+                                        <label class="form-check-label" for="conn-<?php echo $this->escape($c['id'] . '-' . $k); ?>">
+                                            <?php echo $this->escape($it['label']); ?>
+                                            <?php if (!empty($it['note'])) : ?><span class="text-muted">(<?php echo $this->escape($it['note']); ?>)</span><?php endif; ?>
+                                        </label>
+                                    </div>
+                                <?php endforeach; ?>
+                                <?php if ($this->connectionsEdit) : ?>
+                                    <button type="submit" class="btn btn-sm btn-outline-primary mt-1"><?php echo Text::_('COM_SENSOMCP_CONN_CHOICES_SAVE'); ?></button>
+                                <?php endif; ?>
+                            </form>
+                        <?php endif; ?>
+
+                        <?php if ($this->connectionsEdit) : ?>
+                            <div class="d-flex flex-wrap gap-2 mb-3">
+                                <?php echo $taskForm('connectionTest', 'COM_SENSOMCP_CONN_TEST', 'btn-primary', '', $prov); ?>
+                                <?php echo $taskForm('connectionDelete', 'COM_SENSOMCP_CONN_DELETE', 'btn-outline-danger',
+                                    Text::sprintf('COM_SENSOMCP_CONN_DELETE_CONFIRM', $c['title']), $prov); ?>
+                            </div>
+                        <?php endif; ?>
+                    <?php endif; ?>
+
+                    <?php if ($this->connectionsEdit) : ?>
+                        <details<?php echo $st['configured'] ? '' : ' open'; ?>>
+                            <summary class="fw-semibold small"><?php echo Text::_($st['configured'] ? 'COM_SENSOMCP_CONN_REPLACE' : 'COM_SENSOMCP_CONN_ADD'); ?></summary>
+                            <form method="post" action="<?php echo Route::_('index.php?option=com_sensomcp'); ?>" class="mt-2" autocomplete="off">
+                                <input type="hidden" name="task" value="settings.connectionSave">
+                                <input type="hidden" name="provider" value="<?php echo $this->escape($c['id']); ?>">
+                                <?php echo HTMLHelper::_('form.token'); ?>
+                                <label class="form-label small fw-semibold" for="conn-secret-<?php echo $this->escape($c['id']); ?>"><?php echo $this->escape($c['secretLabel']); ?></label>
+                                <textarea name="secret" id="conn-secret-<?php echo $this->escape($c['id']); ?>" class="form-control form-control-sm font-monospace" rows="6"
+                                          spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" required></textarea>
+                                <div class="form-text"><?php echo $this->escape($c['secretHint']); ?></div>
+                                <button type="submit" class="btn btn-sm btn-primary mt-2"><?php echo Text::_('COM_SENSOMCP_CONN_SAVE'); ?></button>
+                            </form>
+                        </details>
+                    <?php endif; ?>
+
+                    <?php if ($c['help'] !== '') : ?>
+                        <details class="mt-2">
+                            <summary class="small"><?php echo Text::_('COM_SENSOMCP_CONN_HELP'); ?></summary>
+                            <div class="small mt-2"><?php echo $c['help']; ?></div>
+                        </details>
+                    <?php endif; ?>
+                </div>
+            <?php endforeach; ?>
+        </div>
+    </div>
+    <?php endif; ?>
 </div>
 
 <script>

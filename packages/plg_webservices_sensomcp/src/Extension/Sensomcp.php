@@ -18,8 +18,13 @@ use Joomla\Router\Route;
  *
  *   GET|POST /api/index.php/v1/mcp  →  com_sensomcp, controller « mcp », task « dispatch »
  *
- * La route est déclarée non publique (public => false) : l'API application
- * exige donc un token API Joomla valide (en-tête Authorization: Bearer …).
+ * Toutes les routes sont déclarées publiques (`'public' => true`, booléen strict) : l'API
+ * application ne fait ni login core.login.api ni contrôle core.api. L'authentification
+ * (JWT OAuth ou jeton API Joomla, avec core.login.api) est portée par le composant.
+ *
+ * NE PAS passer à `false` ni à `1` : depuis Joomla 5.4.11 / 6.2.1, une route non publique
+ * passe par ApiDispatcher::checkAccess() (core.api sur com_sensomcp, action non déclarée
+ * dans access.xml) → 403 pour tous les comptes hors Super User.
  */
 final class Sensomcp extends CMSPlugin implements SubscriberInterface
 {

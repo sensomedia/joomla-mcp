@@ -103,3 +103,17 @@ CREATE TABLE IF NOT EXISTS `#__sensomcp_confirmations` (
     PRIMARY KEY (`token_hash`),
     KEY `idx_expires` (`expires`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Coffre à identifiants des connexions externes (1.8.0) : secret chiffré (sodium, clé dérivée
+-- de $secret), métadonnées NON secrètes en JSON. Une ligne par fournisseur (google_gsc…).
+CREATE TABLE IF NOT EXISTS `#__sensomcp_credentials` (
+    `id`         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `provider`   VARCHAR(50)  NOT NULL,
+    `ciphertext` MEDIUMTEXT   NOT NULL,
+    `meta`       TEXT         NULL,
+    `created_by` INT          NOT NULL DEFAULT 0,
+    `created`    DATETIME     NOT NULL,
+    `modified`   DATETIME     NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `idx_provider` (`provider`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

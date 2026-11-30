@@ -6,5 +6,6 @@
         <action name="core.create" title="JACTION_CREATE" />
         <action name="core.edit" title="JACTION_EDIT" />
         <action name="core.edit.state" title="JACTION_EDITSTATE" />
+        <action name="sensomcp.gsc" title="COM_SENSOMCP_ACTION_GSC" description="COM_SENSOMCP_ACTION_GSC_DESC" />
     </section>
 </access>

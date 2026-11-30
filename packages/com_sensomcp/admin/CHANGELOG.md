@@ -1,5 +1,10 @@
 # Senso MCP — Changelog
 
+## 1.8.0 - 2026-11-29
+### Added
+- Settings: new "External connections" section where a Super User adds the credentials that add-ons use to call third-party services (first one: Google Search Console, with Senso MCP SEO 1.3.0). Credentials are stored encrypted and never shown again; they can be tested, replaced or deleted, and each change is recorded in the User Actions Log.
+- New permission "Google Search Console via MCP" (Senso MCP Options > Permissions), so that administrators who are not Super Users can use the Search Console tools.
+
 ## 1.7.4 - 2026-11-26
 ### Changed
 - Settings: changing the site's .htaccess file (server rules, OAuth "Repair") now requires a Super User, as Global Configuration does; other administrators see the rules to copy but no buttons.
