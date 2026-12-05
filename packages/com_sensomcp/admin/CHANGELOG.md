@@ -1,5 +1,10 @@
 # Senso MCP — Changelog
 
+## 1.8.1 - 2026-12-05
+### Changed
+- Public article, category and tag addresses returned by the tools are resolved more strictly: only redirects within the site are followed, and the site's certificate is checked.
+- OAuth access tokens are signed with a key dedicated to Senso MCP. Access tokens issued before this update are renewed automatically by the AI client; no new authorization is needed.
+
 ## 1.8.0 - 2026-11-29
 ### Added
 - Settings: new "External connections" section where a Super User adds the credentials that add-ons use to call third-party services (first one: Google Search Console, with Senso MCP SEO 1.3.0). Credentials are stored encrypted and never shown again; they can be tested, replaced or deleted, and each change is recorded in the User Actions Log.

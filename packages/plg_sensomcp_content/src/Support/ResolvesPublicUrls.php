@@ -12,6 +12,7 @@ use Joomla\CMS\Factory;
 use Joomla\CMS\Language\LanguageHelper;
 use Joomla\CMS\Language\Multilanguage;
 use Joomla\CMS\Router\Route;
+use Sensomedia\Component\Sensomcp\Administrator\Mcp\UrlGuard;
 
 \defined('_JEXEC') or die;
 
@@ -26,6 +27,9 @@ use Joomla\CMS\Router\Route;
  */
 trait ResolvesPublicUrls
 {
+    /** Nombre maximal de redirections suivies (coupe toute boucle 301). */
+    private const MAX_PUBLIC_URL_HOPS = 5;
+
     /** @var list<string>|null Cache par requête des langues de contenu actives. */
     private ?array $activeLanguagesCache = null;
 
@@ -118,6 +122,12 @@ trait ResolvesPublicUrls
      * lourdes (écritures) alors que les lectures passaient. Repli PAR ENTRÉE sur
      * l'URL construite en cas d'échec cURL/HTTP. Ne casse jamais l'appel.
      *
+     * Garde-fou (1.8.1) : les redirections ne sont PAS suivies par cURL. Chaque saut est
+     * revalidé ici (UrlGuard::assertSameSite : hôte exact du site, http(s) seulement), au plus
+     * MAX_HOPS sauts ; une redirection vers un autre hôte (règle de redirection pointant vers une
+     * adresse interne ou externe) arrête la résolution et rend l'URL construite. Certificat TLS
+     * vérifié : un certificat invalide fait aussi retomber sur l'URL construite.
+     *
      * @param  array<string,string> $built code langue => URL construite (SEF brut)
      * @return array<string,string>        code langue => URL canonique (ou construite)
      */
@@ -129,26 +139,85 @@ trait ResolvesPublicUrls
             return $out;
         }
 
-        $mh      = curl_multi_init();
-        $handles = [];
+        // code langue => URL à demander au prochain tour (seules les URL du site partent).
+        $pending = [];
 
         foreach ($built as $code => $url) {
-            if ($url === '' || !str_starts_with($url, 'http')) {
-                continue;
+            if ($this->isSiteUrl($url)) {
+                $pending[$code] = $url;
+            }
+        }
+
+        for ($hop = 0; $pending !== [] && $hop <= self::MAX_PUBLIC_URL_HOPS; $hop++) {
+            $next = [];
+
+            foreach ($this->headInParallel($pending) as $code => $r) {
+                if ($r['errno'] !== 0) {
+                    continue; // repli
+                }
+
+                if ($r['code'] >= 200 && $r['code'] < 300) {
+                    $out[$code] = $pending[$code];
+                } elseif (\in_array($r['code'], [301, 302, 303, 307, 308], true) && $this->isSiteUrl($r['location'])) {
+                    $next[$code] = $r['location'];
+                }
+                // autre code, ou redirection hors du site → repli sur l'URL construite
             }
 
-            $ch = curl_init($url);
-            curl_setopt_array($ch, [
+            $pending = $next;
+        }
+
+        return $out;
+    }
+
+    /** URL http(s) sur l'hôte exact du site (règle commune UrlGuard). */
+    private function isSiteUrl(string $url): bool
+    {
+        if ($url === '' || !preg_match('#^https?://#i', $url)) {
+            return false;
+        }
+
+        try {
+            UrlGuard::assertSameSite($url);
+
+            return true;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Requêtes HEAD parallèles SANS suivi de redirection.
+     *
+     * @param  array<string,string> $urls code => URL
+     * @return array<string,array{errno:int, code:int, location:string}>
+     */
+    private function headInParallel(array $urls): array
+    {
+        $mh      = curl_multi_init();
+        $handles = [];
+        $out     = [];
+
+        foreach ($urls as $code => $url) {
+            $ch   = curl_init($url);
+            $opts = [
                 CURLOPT_NOBODY         => true,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_MAXREDIRS      => 5,     // borne dure : coupe toute boucle 301
+                CURLOPT_FOLLOWLOCATION => false, // chaque saut est revalidé par resolvePublicUrls()
                 CURLOPT_CONNECTTIMEOUT => 5,
                 CURLOPT_TIMEOUT        => 20,    // large : couvre une TRADUCTION LLM à froid (alias/page) ; parallèle → pas cumulé
-                CURLOPT_SSL_VERIFYPEER => false, // requête vers notre propre site
-                CURLOPT_SSL_VERIFYHOST => false,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_USERAGENT      => 'SensoMCP-UrlResolver',
-            ]);
+            ];
+
+            if (\defined('CURLOPT_PROTOCOLS_STR')) {
+                $opts[CURLOPT_PROTOCOLS_STR] = 'http,https';
+            } elseif (\defined('CURLPROTO_HTTP')) {
+                $opts[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+            }
+
+            curl_setopt_array($ch, $opts);
             $handles[$code] = $ch;
             curl_multi_add_handle($mh, $ch);
         }
@@ -163,19 +232,17 @@ trait ResolvesPublicUrls
             } while ($running && $status === CURLM_OK);
 
             foreach ($handles as $code => $ch) {
-                $errno = curl_errno($ch);
-                $hc    = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-                $eff   = (string) curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
-
-                if ($errno === 0 && $eff !== '' && $hc >= 200 && $hc < 400) {
-                    $out[$code] = $eff;
-                }
-
+                $out[$code] = [
+                    'errno'    => curl_errno($ch),
+                    'code'     => (int) curl_getinfo($ch, CURLINFO_HTTP_CODE),
+                    // Location résolue en URL absolue par cURL, même sans suivi.
+                    'location' => (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL),
+                ];
                 curl_multi_remove_handle($mh, $ch);
                 curl_close($ch);
             }
         } catch (\Throwable) {
-            // repli déjà en place
+            // entrées manquantes = repli
         } finally {
             curl_multi_close($mh);
         }

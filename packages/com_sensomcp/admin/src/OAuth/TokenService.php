@@ -13,8 +13,12 @@ use Joomla\CMS\Factory;
 /**
  * Émission et validation des jetons.
  *
- * Access token = JWT compact signé HS256 avec le secret du site — auto-porté
- * (aucune table). Le claim `aud` porte l'URI canonique du serveur MCP : le
+ * Access token = JWT compact signé HS256 avec une clé DÉRIVÉE du secret du site
+ * (HMAC avec un libellé propre au composant, `kid` = KEY_ID) — auto-porté (aucune table).
+ * Depuis 1.8.1 : le secret brut n'est plus utilisé comme clé (séparation des usages : une
+ * signature calculée ailleurs avec le secret brut ne peut pas servir de signature de jeton).
+ * Les jetons signés avant 1.8.1 sont refusés : le client en obtient un nouveau par son refresh
+ * token (chaîne opaque en base, indépendante du secret), sans reconnexion. Le claim `aud` porte l'URI canonique du serveur MCP : le
  * serveur de ressource DOIT valider cette audience (spec MCP / RFC 8707).
  *
  * Codes d'autorisation et refresh tokens = chaînes opaques aléatoires,
@@ -25,7 +29,11 @@ final class TokenService
     /** Durée de vie de l'access token (secondes). */
     public const ACCESS_TTL = 3600;
 
-    private function secret(): string
+    /** Identifiant de la clé de signature (en-tête `kid`) ; à changer si la dérivation change. */
+    public const KEY_ID = 'smcp-at-v1';
+
+    /** Clé HMAC des jetons d'accès, dérivée du secret du site. */
+    private function signingKey(): string
     {
         $secret = (string) Factory::getApplication()->get('secret', '');
 
@@ -33,7 +41,7 @@ final class TokenService
             throw new OAuthException('server_error', 'Secret du site absent', 500);
         }
 
-        return $secret;
+        return hash_hmac('sha256', 'sensomcp/oauth/access-token/' . self::KEY_ID, $secret, true);
     }
 
     /**
@@ -59,13 +67,13 @@ final class TokenService
             'jti'       => bin2hex(random_bytes(8)),
         ];
 
-        $header  = ['alg' => 'HS256', 'typ' => 'at+jwt'];
+        $header  = ['alg' => 'HS256', 'typ' => 'at+jwt', 'kid' => self::KEY_ID];
         $segments = [
             Pkce::base64UrlEncode(json_encode($header, JSON_UNESCAPED_SLASHES)),
             Pkce::base64UrlEncode(json_encode($payload, JSON_UNESCAPED_SLASHES)),
         ];
         $signing   = implode('.', $segments);
-        $signature = Pkce::base64UrlEncode(hash_hmac('sha256', $signing, $this->secret(), true));
+        $signature = Pkce::base64UrlEncode(hash_hmac('sha256', $signing, $this->signingKey(), true));
 
         return [$signing . '.' . $signature, self::ACCESS_TTL];
     }
@@ -85,7 +93,13 @@ final class TokenService
 
         [$h, $p, $sig] = $parts;
 
-        $expected = Pkce::base64UrlEncode(hash_hmac('sha256', $h . '.' . $p, $this->secret(), true));
+        $header = json_decode(self::base64UrlDecode($h), true);
+
+        if (!\is_array($header) || ($header['alg'] ?? '') !== 'HS256' || ($header['kid'] ?? '') !== self::KEY_ID) {
+            throw new OAuthException('invalid_token', 'Clé de signature inconnue', 401);
+        }
+
+        $expected = Pkce::base64UrlEncode(hash_hmac('sha256', $h . '.' . $p, $this->signingKey(), true));
 
         if (!hash_equals($expected, $sig)) {
             throw new OAuthException('invalid_token', 'Signature invalide', 401);
