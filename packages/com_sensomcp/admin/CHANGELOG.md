@@ -1,5 +1,11 @@
 # Senso MCP — Changelog
 
+## 1.8.2 - 2026-12-06
+### Fixed
+- Categories: moving or reordering a category while another category change was still being saved could give two categories the same position, so that they then moved together. Category changes made through MCP now run one at a time, and if the category tree is found damaged it is rebuilt automatically (the tool says so in its reply).
+### Changed
+- Reordering a category is now recorded in the User Actions Log.
+
 ## 1.8.1 - 2026-12-05
 ### Changed
 - Public article, category and tag addresses returned by the tools are resolved more strictly: only redirects within the site are followed, and the site's certificate is checked.

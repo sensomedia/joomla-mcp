@@ -6,8 +6,10 @@
 
 namespace Sensomedia\Plugin\Sensomcp\Content\Tool;
 
+use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Form\Form;
+use Joomla\CMS\Plugin\PluginHelper;
 use Joomla\CMS\Table\Category as CategoryTable;
 use Joomla\CMS\User\User;
 use Joomla\Component\Content\Site\Helper\RouteHelper;
@@ -17,6 +19,7 @@ use Sensomedia\Component\Sensomcp\Administrator\Mcp\FormGate;
 use Sensomedia\Component\Sensomcp\Administrator\Mcp\ActionLogContext;
 use Sensomedia\Component\Sensomcp\Administrator\Mcp\McpToolException;
 use Sensomedia\Component\Sensomcp\Administrator\Mcp\ToolRegistry;
+use Sensomedia\Plugin\Sensomcp\Content\Support\CategoryTreeGuard;
 use Sensomedia\Plugin\Sensomcp\Content\Support\ContentAcl;
 use Sensomedia\Plugin\Sensomcp\Content\Support\ResolvesPublicUrls;
 
@@ -405,13 +408,15 @@ final class CategoryTools
         $model = $this->model();
         $gate  = FormGate::apply($this->form($model, $data), $data, [], ['id', 'extension']);
         $data  = $gate['data'];
+        $guard = $this->treeGuard();
 
-        if (!$model->save($data)) {
+        if (!$guard->run(static fn () => $model->save($data))) {
             throw new McpToolException('Create failed: ' . $this->modelErrors($model));
         }
 
         $catid  = (int) $model->getState('category.id');
         $result = $this->withCategoryUrls(['ok' => true, 'id' => $catid, 'title' => $title], $this->loadCategory($catid));
+        $result = $this->withTreeNote($result, $guard);
 
         if ($gate['ignored']) {
             $result['ignored'] = $gate['ignored'];
@@ -496,11 +501,16 @@ final class CategoryTools
         $gate = FormGate::apply($this->form($model, $data), $input, FormGate::itemData($current), ['id', 'extension']);
         $data = $gate['data'];
 
-        if (!$model->save($data)) {
+        // save() réécrit toujours lft/rgt en fin de course (rebuild du nœud), même sans
+        // changement de parent : sous verrou dans tous les cas.
+        $guard = $this->treeGuard();
+
+        if (!$guard->run(static fn () => $model->save($data))) {
             throw new McpToolException('Update failed: ' . $this->modelErrors($model));
         }
 
         $result = $this->withCategoryUrls(['ok' => true, 'id' => $id], $this->loadCategory($id));
+        $result = $this->withTreeNote($result, $guard);
 
         if ($gate['ignored']) {
             $result['ignored'] = $gate['ignored'];
@@ -540,9 +550,12 @@ final class CategoryTools
             return ['ok' => true, 'ids' => $ids, 'trashed' => true];
         }
 
-        $pks = $ids;
-        ActionLogContext::run('com_categories', static function () use ($model, &$pks) {
-            return $model->delete($pks);
+        $pks   = $ids;
+        $guard = $this->treeGuard();
+        $guard->run(static function () use ($model, &$pks) {
+            return ActionLogContext::run('com_categories', static function () use ($model, &$pks) {
+                return $model->delete($pks);
+            });
         });
 
         $remaining = $this->existingIds($ids);
@@ -582,39 +595,99 @@ final class CategoryTools
         }
 
         // Table nested (lft/rgt) : on déplace par référence pour préserver l'arbre
-        // (la colonne ordering n'est pas utilisée pour les catégories).
+        // (la colonne ordering n'est pas utilisée pour les catégories). Lecture ET
+        // déplacement sous verrou : un enregistrement de catégorie encore en cours
+        // réécrirait sinon des bornes périmées (voir CategoryTreeGuard).
+        $guard = $this->treeGuard();
         $table = $this->model()->getTable();
 
-        if (!$table->load($id) || (string) $table->extension !== self::EXTENSION) {
-            throw new McpToolException('Category not found: ' . $id);
-        }
-
-        $parentId = (int) $table->parent_id;
-
-        if ($refId) {
-            $ref = $this->model()->getTable();
-
-            if (!$ref->load($refId) || (string) $ref->extension !== self::EXTENSION) {
-                throw new McpToolException('Reference category not found: ' . $refId);
+        $parentId = $guard->run(function () use ($table, $id, $refId, $before, $position): int {
+            if (!$table->load($id) || (string) $table->extension !== self::EXTENSION) {
+                throw new McpToolException('Category not found: ' . $id);
             }
 
-            if ((int) $ref->parent_id !== $parentId) {
-                throw new McpToolException(
-                    'The reference must be a sibling (same parent category). '
-                    . 'Use update_category (parent_id) to change the parent.'
-                );
+            $parentId = (int) $table->parent_id;
+
+            if ($refId) {
+                $ref = $this->model()->getTable();
+
+                if (!$ref->load($refId) || (string) $ref->extension !== self::EXTENSION) {
+                    throw new McpToolException('Reference category not found: ' . $refId);
+                }
+
+                if ((int) $ref->parent_id !== $parentId) {
+                    throw new McpToolException(
+                        'The reference must be a sibling (same parent category). '
+                        . 'Use update_category (parent_id) to change the parent.'
+                    );
+                }
+
+                $ok = $table->moveByReference($refId, $before ? 'before' : 'after', $id);
+            } else {
+                $ok = $table->moveByReference($parentId, $position === 'first' ? 'first-child' : 'last-child', $id);
             }
 
-            $ok = $table->moveByReference($refId, $before ? 'before' : 'after', $id);
-        } else {
-            $ok = $table->moveByReference($parentId, $position === 'first' ? 'first-child' : 'last-child', $id);
+            if (!$ok) {
+                throw new McpToolException('Reorder failed: ' . ($table->getError() ?: 'unknown error'));
+            }
+
+            return $parentId;
+        });
+
+        $this->logReorder($id, (string) $table->title);
+
+        return $this->withTreeNote(
+            ['ok' => true, 'id' => $id, 'parent_id' => $parentId, 'order' => $this->siblingOrder($parentId)],
+            $guard
+        );
+    }
+
+    private function treeGuard(): CategoryTreeGuard
+    {
+        return new CategoryTreeGuard(Factory::getContainer()->get(DatabaseInterface::class));
+    }
+
+    private function withTreeNote(array $result, CategoryTreeGuard $guard): array
+    {
+        if ($guard->rebuilt()) {
+            $result['tree_rebuilt'] = true;
+            $result['note']         = 'The category tree was inconsistent (e.g. two categories with the same position) '
+                . 'and has been rebuilt automatically. Check the order of the categories concerned with list_categories.';
         }
 
-        if (!$ok) {
-            throw new McpToolException('Reorder failed: ' . ($table->getError() ?: 'unknown error'));
-        }
+        return $result;
+    }
 
-        return ['ok' => true, 'id' => $id, 'parent_id' => $parentId, 'order' => $this->siblingOrder($parentId)];
+    /**
+     * Journal des actions : moveByReference() ne déclenche aucun événement (le cœur ne
+     * journalise pas non plus le glisser-déposer). Entrée « catégorie modifiée », comme un
+     * enregistrement, si le journal est actif pour com_categories.
+     */
+    private function logReorder(int $id, string $title): void
+    {
+        try {
+            if (!PluginHelper::isEnabled('actionlog', 'joomla')
+                || !\in_array('com_categories', (array) ComponentHelper::getParams('com_actionlogs')->get('loggable_extensions', []), true)) {
+                return;
+            }
+
+            $app   = Factory::getApplication();
+            $model = $app->bootComponent('com_actionlogs')->getMVCFactory()
+                ->createModel('Actionlog', 'Administrator', ['ignore_request' => true]);
+
+            $model->addLog([[
+                'action'      => 'update',
+                'type'        => 'PLG_ACTIONLOG_JOOMLA_TYPE_CATEGORY',
+                'id'          => $id,
+                'title'       => $title,
+                'itemlink'    => 'index.php?option=com_categories&task=category.edit&id=' . $id,
+                'userid'      => (int) $this->user->id,
+                'username'    => (string) $this->user->username,
+                'accountlink' => 'index.php?option=com_users&task=user.edit&id=' . (int) $this->user->id,
+            ]], 'PLG_SYSTEM_ACTIONLOGS_CONTENT_UPDATED', 'com_categories.category', (int) $this->user->id);
+        } catch (\Throwable) {
+            // Le journal ne doit jamais faire échouer l'outil.
+        }
     }
 
     /**
