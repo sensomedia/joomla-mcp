@@ -1,5 +1,9 @@
 # Senso MCP — Changelog
 
+## 1.8.3 - 2026-12-08
+### Fixed
+- Articles and categories: on sites with caching enabled, custom field values set when creating or updating an item could be missing (or still show the previous values) on the public page until the next save.
+
 ## 1.8.2 - 2026-12-06
 ### Fixed
 - Categories: moving or reordering a category while another category change was still being saved could give two categories the same position, so that they then moved together. Category changes made through MCP now run one at a time, and if the category tree is found damaged it is rebuilt automatically (the tool says so in its reply).

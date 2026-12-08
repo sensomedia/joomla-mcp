@@ -415,6 +415,15 @@ final class CategoryTools
         }
 
         $catid  = (int) $model->getState('category.id');
+
+        // Les champs d'une catégorie sont affectés par catégorie : l'id n'existe
+        // qu'après le save, d'où l'écriture des valeurs a posteriori.
+        // AVANT la résolution d'URL : celle-ci demande la page publique, que le site met alors en
+        // cache — elle doit déjà contenir les valeurs de champs.
+        $fields = !empty($a['fields']) && \is_array($a['fields'])
+            ? $this->fields()->setValues($catid, $catid, $a['fields'])
+            : null;
+
         $result = $this->withCategoryUrls(['ok' => true, 'id' => $catid, 'title' => $title], $this->loadCategory($catid));
         $result = $this->withTreeNote($result, $guard);
 
@@ -422,10 +431,8 @@ final class CategoryTools
             $result['ignored'] = $gate['ignored'];
         }
 
-        // Les champs d'une catégorie sont affectés par catégorie : l'id n'existe
-        // qu'après le save, d'où l'écriture des valeurs a posteriori.
-        if (!empty($a['fields']) && \is_array($a['fields'])) {
-            $result['fields'] = $this->fields()->setValues($catid, $catid, $a['fields']);
+        if ($fields !== null) {
+            $result['fields'] = $fields;
         }
 
         return $result;
@@ -509,6 +516,12 @@ final class CategoryTools
             throw new McpToolException('Update failed: ' . $this->modelErrors($model));
         }
 
+        // AVANT la résolution d'URL : celle-ci demande la page publique, que le site met alors en
+        // cache — elle doit déjà contenir les valeurs de champs.
+        $fields = !empty($a['fields']) && \is_array($a['fields'])
+            ? $this->fields()->setValues($id, $id, $a['fields'])
+            : null;
+
         $result = $this->withCategoryUrls(['ok' => true, 'id' => $id], $this->loadCategory($id));
         $result = $this->withTreeNote($result, $guard);
 
@@ -516,8 +529,8 @@ final class CategoryTools
             $result['ignored'] = $gate['ignored'];
         }
 
-        if (!empty($a['fields']) && \is_array($a['fields'])) {
-            $result['fields'] = $this->fields()->setValues($id, $id, $a['fields']);
+        if ($fields !== null) {
+            $result['fields'] = $fields;
         }
 
         return $result;

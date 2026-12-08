@@ -1209,6 +1209,12 @@ final class ArticleTools
 
         $id = (int) $model->getState('article.id');
 
+        // AVANT la résolution d'URL : celle-ci demande la page publique, que le site met alors en
+        // cache — elle doit déjà contenir les valeurs de champs.
+        $fields = !empty($a['fields']) && \is_array($a['fields'])
+            ? $this->fields()->setValues($id, $catid, $a['fields'])
+            : null;
+
         // Une seule relecture (getItem) pour les dates, l'URL, les liens et les tags.
         $item   = $this->loadArticle($id);
         $result = $this->withUrls([
@@ -1223,8 +1229,8 @@ final class ArticleTools
             $result['ignored'] = $ignored;
         }
 
-        if (!empty($a['fields']) && \is_array($a['fields'])) {
-            $result['fields'] = $this->fields()->setValues($id, $catid, $a['fields']);
+        if ($fields !== null) {
+            $result['fields'] = $fields;
         }
 
         if ($urls !== null) {
@@ -1337,6 +1343,12 @@ final class ArticleTools
             throw new McpToolException('Update failed: ' . $this->modelErrors($model));
         }
 
+        // AVANT la résolution d'URL : celle-ci demande la page publique, que le site met alors en
+        // cache — elle doit déjà contenir les valeurs de champs.
+        $fields = !empty($a['fields']) && \is_array($a['fields'])
+            ? $this->fields()->setValues($id, (int) $data['catid'], $a['fields'])
+            : null;
+
         $item   = $this->loadArticle($id);
         $result = $this->withUrls(['ok' => true, 'id' => $id, 'state' => (int) ($data['state'] ?? $current->state)] + $this->storedDates($item), $item);
 
@@ -1344,8 +1356,8 @@ final class ArticleTools
             $result['ignored'] = $ignored;
         }
 
-        if (!empty($a['fields']) && \is_array($a['fields'])) {
-            $result['fields'] = $this->fields()->setValues($id, (int) $data['catid'], $a['fields']);
+        if ($fields !== null) {
+            $result['fields'] = $fields;
         }
 
         if ($urls !== null) {
