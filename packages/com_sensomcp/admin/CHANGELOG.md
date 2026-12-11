@@ -1,5 +1,9 @@
 # Senso MCP — Changelog
 
+## 1.8.4 - 2026-12-11
+### Fixed
+- A tool called with a value outside its list of allowed values (for example `state: -2` where only 0 or 1 are accepted) is now refused with a clear message, and nothing is changed. Before, some tools fell back to a default value and could do the opposite of what was asked.
+
 ## 1.8.3 - 2026-12-08
 ### Fixed
 - Articles and categories: on sites with caching enabled, custom field values set when creating or updating an item could be missing (or still show the previous values) on the public page until the next save.

@@ -563,6 +563,11 @@ class ToolRegistry
             throw new McpToolException("Insufficient permission for tool '$name'.");
         }
 
+        // Valeurs hors `enum` refusées AVANT toute exécution : sans ce contrôle, un
+        // handler qui se rabat sur une valeur par défaut (ex. state -2 → 1) faisait
+        // l'inverse de l'intention (mise en ligne au lieu de corbeille).
+        $this->assertEnums($name, $tool['inputSchema'], $arguments);
+
         // Journal de débogage optionnel (param `debug`, off par défaut) : trace
         // l'appel AVANT exécution (paramètres rédigés + tronqués), utile même si
         // le handler échoue ensuite.
@@ -605,6 +610,80 @@ class ToolRegistry
         }
 
         return $this->textResult($result);
+    }
+
+    /**
+     * Vérifie les propriétés de premier niveau déclarant un `enum` (et les éléments
+     * d'un tableau dont `items` déclare un `enum`). Comparaison tolérante : "1" = 1,
+     * casse ignorée, true/false = 1/0. Argument absent ou null : non contrôlé.
+     */
+    private function assertEnums(string $name, array $schema, array $arguments): void
+    {
+        $props = $schema['properties'] ?? [];
+        $props = $props instanceof \stdClass ? (array) $props : (array) $props;
+
+        foreach ($props as $key => $def) {
+            $def = (array) $def;
+
+            if (!\array_key_exists($key, $arguments) || $arguments[$key] === null) {
+                continue;
+            }
+
+            $value = $arguments[$key];
+
+            // Chaîne vide = « non renseigné » pour les handlers (valeur par défaut), sauf si l'enum la prévoit.
+            if ($value === '' && !\in_array('', (array) ($def['enum'] ?? []), true)) {
+                continue;
+            }
+
+            if (isset($def['enum']) && \is_array($def['enum'])) {
+                $this->assertInEnum($name, (string) $key, $value, $def['enum']);
+            }
+
+            $items = isset($def['items']) ? (array) $def['items'] : [];
+
+            if (isset($items['enum']) && \is_array($items['enum']) && \is_array($value)) {
+                foreach ($value as $v) {
+                    $this->assertInEnum($name, (string) $key, $v, $items['enum']);
+                }
+            }
+        }
+    }
+
+    private function assertInEnum(string $name, string $key, mixed $value, array $enum): void
+    {
+        $norm = static function (mixed $v): ?string {
+            if (\is_bool($v)) {
+                return $v ? '1' : '0';
+            }
+
+            if (\is_int($v) || \is_float($v) || \is_string($v)) {
+                $s = strtolower(trim((string) $v));
+
+                return is_numeric($s) ? (string) (0 + $s) : $s;
+            }
+
+            return null;
+        };
+
+        $n = $norm($value);
+
+        foreach ($enum as $allowed) {
+            if ($n !== null && $norm($allowed) === $n) {
+                return;
+            }
+        }
+
+        throw new McpToolException(sprintf(
+            "Invalid value for '%s' in tool '%s': %s. Allowed values: %s. Nothing was changed.",
+            $key,
+            $name,
+            json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            implode(', ', array_map(
+                static fn ($a) => json_encode($a, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                $enum
+            ))
+        ));
     }
 
     /** Résultat MCP texte (un tableau / objet est rendu en JSON lisible). */
