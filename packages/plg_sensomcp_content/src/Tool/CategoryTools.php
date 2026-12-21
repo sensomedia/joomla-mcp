@@ -130,6 +130,7 @@ final class CategoryTools
                 'properties' => [
                     'id'          => ['type' => 'integer', 'description' => 'Category id.'],
                     'title'       => ['type' => 'string'],
+                    'alias'       => ['type' => 'string', 'description' => 'New alias (URL segment, made URL-safe); "" regenerates it from the title. Must be free among the categories sharing the same parent: the update fails otherwise. The path of the category and of its children is rebuilt; old URLs are not redirected (use create_redirect).'],
                     'parent_id'   => ['type' => 'integer'],
                     'description' => ['type' => 'string'],
                     'state'       => ['type' => 'integer', 'enum' => [0, 1]],
@@ -462,6 +463,12 @@ final class CategoryTools
             'published'   => \array_key_exists('state', $a) ? (int) $a['state'] : (int) $current->published,
             'language'    => (string) ($a['language'] ?? $current->language),
         ];
+
+        // Alias : non fourni → inchangé ; "" → la table le régénère depuis le titre.
+        // Unicité par parent et reconstruction du chemin (enfants compris) : Table\Category / CategoryModel.
+        if (\array_key_exists('alias', $a)) {
+            $data['alias'] = trim((string) $a['alias']);
+        }
 
         // SEO : meta description (colonne #__categories.metadesc).
         if (\array_key_exists('metadesc', $a)) {
